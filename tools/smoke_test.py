@@ -16,7 +16,7 @@ from mrarrow import game as G  # noqa: E402
 from mrarrow import settings as S  # noqa: E402
 
 saved = []
-G.storage.save_best = lambda score: saved.append(score) or True  # keep the real best score untouched
+G.storage.save_best = lambda score: saved.append(score) or score  # keep the real best score untouched
 
 
 def post(game, kind, **kw):
@@ -60,6 +60,22 @@ def main():
     assert game.t == t
     post(game, pygame.KEYDOWN, key=pygame.K_p)
     assert game.state == G.PLAYING
+
+    # a quick tap (press and release in the same frame) still shoots
+    run(game, 30)
+    shots = game.shots
+    post(game, pygame.KEYDOWN, key=pygame.K_SPACE)
+    post(game, pygame.KEYUP, key=pygame.K_SPACE)
+    assert game.shots == shots + 1, "quick tap should fire"
+
+    # releasing a different input than the one that drew the bow does not fire
+    run(game, 30)
+    post(game, pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+    run(game, 10)
+    post(game, pygame.KEYUP, key=pygame.K_SPACE)
+    assert game.shots == shots + 1 and game.archer.drawing
+    post(game, pygame.MOUSEBUTTONUP, button=1, pos=pos)
+    assert game.shots == shots + 2
 
     # a guaranteed hit: aim straight through the target centre with no gravity
     gravity = S.GRAVITY

@@ -17,6 +17,12 @@ permissions:
   contents: write
   pull-requests: write
 
+# One run at a time per target (main, each PR, each tag). A newer push cancels an
+# older run for the same target, so stale builds never publish over newer ones.
+concurrency:
+  group: web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     if: github.event.action != 'closed'
@@ -50,7 +56,6 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    concurrency: gh-pages
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -65,23 +70,30 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git ls-remote --exit-code --heads "$url" gh-pages >/dev/null; then
-            git clone --depth 1 --branch gh-pages "$url" site
-          else
-            git init -b gh-pages site && git -C site remote add origin "$url"
-          fi
-          if [ -n "$PR" ]; then
-            dest="site/preview/pr-$PR"
-            rm -rf "$dest" && mkdir -p "$dest"
-          else
-            dest="site"
-            find site -mindepth 1 -maxdepth 1 ! -name .git ! -name preview -exec rm -rf {} +
-          fi
-          cp -r artifact/web/. "$dest/"
-          touch site/.nojekyll
-          git -C site add -A
-          git -C site commit -m "Deploy ${GITHUB_SHA::7}${PR:+ (PR #$PR preview)}" || echo "nothing to deploy"
-          git -C site push origin gh-pages
+          # runs for other targets may push at the same time: retry on a fresh clone
+          for attempt in 1 2 3 4 5; do
+            rm -rf site
+            if git ls-remote --exit-code --heads "$url" gh-pages >/dev/null; then
+              git clone --depth 1 --branch gh-pages "$url" site
+            else
+              git init -b gh-pages site && git -C site remote add origin "$url"
+            fi
+            if [ -n "$PR" ]; then
+              dest="site/preview/pr-$PR"
+              rm -rf "$dest" && mkdir -p "$dest"
+            else
+              dest="site"
+              find site -mindepth 1 -maxdepth 1 ! -name .git ! -name preview -exec rm -rf {} +
+            fi
+            cp -r artifact/web/. "$dest/"
+            touch site/.nojekyll
+            git -C site add -A
+            if git -C site diff --cached --quiet; then echo "nothing to deploy"; exit 0; fi
+            git -C site commit -qm "Deploy ${GITHUB_SHA::7}${PR:+ (PR #$PR preview)}"
+            if git -C site push origin gh-pages; then exit 0; fi
+            echo "push rejected, retrying ($attempt)"; sleep $((attempt * 3))
+          done
+          exit 1
       - name: Comment the preview link
         if: github.event_name == 'pull_request' && github.event.action == 'opened'
         env:
@@ -95,7 +107,6 @@ jobs:
   remove-preview:
     if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    concurrency: gh-pages
     steps:
       - name: Delete the PR preview
         env:
@@ -105,11 +116,17 @@ jobs:
           set -euo pipefail
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git clone --depth 1 --branch gh-pages "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" site || exit 0
-          [ -d "site/preview/pr-$PR" ] || exit 0
-          git -C site rm -rq "preview/pr-$PR"
-          git -C site commit -m "Remove PR #$PR preview"
-          git -C site push origin gh-pages
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3 4 5; do
+            rm -rf site
+            git clone --depth 1 --branch gh-pages "$url" site || exit 0
+            [ -d "site/preview/pr-$PR" ] || exit 0
+            git -C site rm -rq "preview/pr-$PR"
+            git -C site commit -qm "Remove PR #$PR preview"
+            if git -C site push origin gh-pages; then exit 0; fi
+            sleep $((attempt * 3))
+          done
+          exit 1
 
   release:
     needs: build
