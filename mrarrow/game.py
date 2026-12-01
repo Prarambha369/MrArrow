@@ -465,7 +465,7 @@ class Game:
             pygame.draw.line(surf, S.CREAM, (x0, y), (x1, y), 1)
             pygame.draw.polygon(surf, S.CREAM, [(x1 + sign * 3, y), (x1 - sign, y - 3), (x1 - sign, y + 3)])
             font.draw(surf, str(strength), (cx + (length // 2 + 10), 15), S.GOLD, 1, shadow=S.INK, anchor="midtop")
-        font.draw(surf, f"BEST {self.best}", (S.VIEW_W - 36, 7), S.MUTED, 1, shadow=S.INK, anchor="topright")
+        font.draw(surf, f"BEST {self.best}", (S.VIEW_W - 40, 7), S.MUTED, 1, shadow=S.INK, anchor="topright")
         font.draw(surf, f"TARGET {self.hits + 1}", (S.VIEW_W - 6, 22), S.CREAM, 1, shadow=S.INK, anchor="topright")
 
     def draw_title(self, surf):
