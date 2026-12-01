@@ -68,6 +68,14 @@ def main():
     post(game, pygame.KEYUP, key=pygame.K_SPACE)
     assert game.shots == shots + 1, "quick tap should fire"
 
+    # a tap during the reload is kept and fires once the bow is ready
+    shots = game.shots
+    post(game, pygame.KEYDOWN, key=pygame.K_SPACE)
+    post(game, pygame.KEYUP, key=pygame.K_SPACE)
+    assert game.shots == shots
+    run(game, 30)
+    assert game.shots == shots + 1, "queued tap should fire after reloading"
+
     # releasing a different input than the one that drew the bow does not fire
     run(game, 30)
     post(game, pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
