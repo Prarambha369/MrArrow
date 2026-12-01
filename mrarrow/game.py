@@ -44,6 +44,7 @@ class Game:
         self.rng = random.Random(seed)
         self.audio = Audio()
         self.best = storage.load_best()
+        self.best_saved = self.best
         self.clouds = [Cloud(self.rng) for _ in range(5)]
         self.motes = Motes(self.rng)
         self.clock = pygame.time.Clock()
@@ -77,11 +78,12 @@ class Game:
         self.next_target_in = 0.0
         self.end_delay = None
         self.new_best = False
-        self.trigger_held = False
+        self.trigger = None  # which input ("key" or "mouse") is holding the bow drawn
         self.cfg = S.difficulty(0, self.rng)
         self.target = Target(self.cfg, 0.0)
 
     def start_game(self):
+        self.audio.stop_draw()
         self.audio.play("click")
         self.new_run()
         self.state = PLAYING
@@ -101,20 +103,25 @@ class Game:
     def end_game(self):
         self.state = GAME_OVER
         self.end_delay = 0.0
-        self.trigger_held = False
+        self.trigger = None
         self.audio.stop_draw()
         if self.score > self.best:
             self.best = self.score
             self.new_best = True
-            storage.save_best(self.best)
             self.audio.play("newbest")
         else:
             self.audio.play("gameover")
+        # retry a best score that failed to save earlier; storage keeps the highest value
+        if self.best > self.best_saved:
+            stored = storage.save_best(self.best)
+            if stored is not None:
+                self.best_saved = stored
+                self.best = max(self.best, stored)
 
     def pause(self):
         if self.state == PLAYING:
             self.state = PAUSED
-            self.trigger_held = False
+            self.trigger = None
             self.archer.drawing = False
             self.archer.power = 0.0
             self.audio.stop_draw()
@@ -135,7 +142,7 @@ class Game:
             self.on_key(event.key)
         elif event.type == pygame.KEYUP:
             if event.key in (pygame.K_SPACE, pygame.K_RETURN) and self.state == PLAYING:
-                self.release_trigger()
+                self.release_trigger("key")
         elif event.type == pygame.MOUSEMOTION:
             self.pointer = self.to_view(event.pos)
             if self.state == PLAYING:
@@ -147,7 +154,7 @@ class Game:
             self.pointer = self.to_view(event.pos)
             if self.state == PLAYING:
                 self.archer.aim_at(self.pointer)
-                self.release_trigger()
+                self.release_trigger("mouse")
 
     def on_key(self, key):
         if key == pygame.K_m:
@@ -163,7 +170,7 @@ class Game:
             elif key == pygame.K_r:
                 self.start_game()
             elif key in (pygame.K_SPACE, pygame.K_RETURN):
-                self.trigger_held = True
+                self.press_trigger("key")
         elif self.state == PAUSED:
             if key in (pygame.K_ESCAPE, pygame.K_p, pygame.K_SPACE, pygame.K_RETURN):
                 self.audio.play("click")
@@ -181,22 +188,22 @@ class Game:
                 self.running = False
 
     def on_click(self, pos):
-        if self.sound_icon.inflate(6, 6).collidepoint(pos):
+        if self.sound_icon.inflate(2, 6).collidepoint(pos):
             self.audio.toggle_mute()
             return
         if self.state == TITLE:
             # the whole title screen acts as the Play button, which is friendlier on touch screens
             self.start_game()
         elif self.state == PLAYING:
-            if self.pause_icon.inflate(6, 6).collidepoint(pos):
+            if self.pause_icon.inflate(2, 6).collidepoint(pos):
                 self.pause()
             else:
                 self.archer.aim_at(pos)
-                self.trigger_held = True
+                self.press_trigger("mouse")
         elif self.state == PAUSED:
             if self.restart_button.rect.collidepoint(pos):
                 self.start_game()
-            elif self.resume_button.rect.collidepoint(pos) or self.pause_icon.inflate(6, 6).collidepoint(pos):
+            elif self.resume_button.rect.collidepoint(pos) or self.pause_icon.inflate(2, 6).collidepoint(pos):
                 self.audio.play("click")
                 self.state = PLAYING
         elif self.state == GAME_OVER:
@@ -206,10 +213,24 @@ class Game:
     def end_screen_ready(self):
         return self.end_delay is not None and self.end_delay <= -0.4  # ignore stray clicks
 
-    def release_trigger(self):
-        self.trigger_held = False
+    def press_trigger(self, source):
+        if self.trigger is None:
+            self.trigger = source
+            self.start_draw()  # start now so a quick tap still shoots
+
+    def release_trigger(self, source):
+        if self.trigger != source:
+            return  # only the input that drew the bow can release it
+        self.trigger = None
         if self.archer.drawing:
             self.fire()
+
+    def start_draw(self):
+        a = self.archer
+        if self.trigger and not a.drawing and a.ready() and self.arrows_left > 0:
+            a.drawing = True
+            a.power = 0.0
+            self.audio.start_draw()
 
     def fire(self):
         pos, vel = self.archer.release()
@@ -269,11 +290,7 @@ class Game:
             turn -= 1
         if turn:
             self.archer.angle = max(S.MIN_ANGLE, min(S.MAX_ANGLE, self.archer.angle + turn * S.AIM_SPEED * dt))
-        a = self.archer
-        if self.trigger_held and not a.drawing and a.ready() and self.arrows_left > 0:
-            a.drawing = True
-            a.power = 0.0
-            self.audio.start_draw()
+        self.start_draw()  # a press made while reloading starts drawing once ready
 
     def update_arrows(self, dt):
         wind = self.cfg["wind"]
@@ -281,7 +298,7 @@ class Game:
         for a in self.arrows:
             if a.state == Arrow.FLYING:
                 before, after = a.step(dt, wind)
-                hit = self.target.crossing(before, after)
+                hit = self.target.crossing(before, after, self.t, dt)
                 if hit:
                     self.on_hit(a, hit)
                 elif after[1] >= S.GROUND_Y + 1 and -10 < after[0] < S.VIEW_W + 10:
@@ -304,9 +321,11 @@ class Game:
 
     def on_hit(self, arrow, pos):
         tgt = self.target
-        pts = tgt.points_at(pos[1])
+        x, y, centre = pos
+        pts = tgt.points_at(y, centre)
+        pos = (x, y)
         arrow.stick(Arrow.IN_TARGET, pos)
-        arrow.offset = (arrow.x - tgt.x, arrow.y - tgt.y)
+        arrow.offset = (arrow.x - tgt.x, arrow.y - centre)  # keep it in the same spot on the face
         tgt.active = False
         tgt.flash = 0.06
         tgt.wobble = 1.0

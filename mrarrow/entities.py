@@ -189,23 +189,35 @@ class Target:
 
     def update(self, dt, t):
         self.appear = min(1.0, self.appear + dt * 4)
-        if self.amp:
-            self.y = self.base_y + math.sin((t - self.phase) * self.speed) * self.amp
+        self.y = self.y_at(t)
         self.flash = max(0.0, self.flash - dt)
         self.wobble = max(0.0, self.wobble - dt * 3)
 
-    def crossing(self, a, b):
-        """Where the segment a->b crosses the face of the target (moving right), or None."""
+    def y_at(self, t):
+        if not self.amp:
+            return self.base_y
+        return self.base_y + math.sin((t - self.phase) * self.speed) * self.amp
+
+    def face_radius(self):
+        """Radius of the face as drawn; smaller while the target grows in."""
+        return self.radius * (0.3 + 0.7 * self.appear) if self.appear < 1 else self.radius
+
+    def crossing(self, a, b, t, dt):
+        """Where the step a->b (which ended at time t) crosses the target's face, moving right.
+
+        Returns (x, y, centre_y) with the target's centre at the moment of crossing, or None.
+        """
         if not self.active or not (a[0] < self.x <= b[0]):
             return None
-        t = (self.x - a[0]) / (b[0] - a[0])
-        y = a[1] + (b[1] - a[1]) * t
-        if abs(y - self.y) <= self.radius:
-            return (self.x, y)
+        k = (self.x - a[0]) / (b[0] - a[0])
+        y = a[1] + (b[1] - a[1]) * k
+        centre = self.y_at(t - dt * (1 - k))
+        if abs(y - centre) <= self.face_radius():
+            return (self.x, y, centre)
         return None
 
-    def points_at(self, y):
-        d = abs(y - self.y) / self.radius
+    def points_at(self, y, centre):
+        d = abs(y - centre) / self.face_radius()
         for frac, pts, _ in S.RINGS:
             if d <= frac:
                 return pts
@@ -218,7 +230,7 @@ class Target:
         pygame.draw.line(surf, S.WOOD_DARK, (x + 2, S.GROUND_Y), (x + 2, round(self.base_y - self.amp)), 2)
         pygame.draw.line(surf, S.WOOD_DARK, (x - 3, S.GROUND_Y), (x + 2, S.GROUND_Y - 10), 1)
         pygame.draw.line(surf, S.WOOD_DARK, (x + 7, S.GROUND_Y), (x + 2, S.GROUND_Y - 10), 1)
-        r = self.radius * (0.3 + 0.7 * self.appear) if self.appear < 1 else self.radius
+        r = self.face_radius()
         w = max(3, r * 0.42)
         if self.flash > 0:
             pygame.draw.ellipse(surf, S.CREAM, (x - w - 1, y - r - 1, w * 2 + 2, r * 2 + 2))

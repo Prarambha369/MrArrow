@@ -3,7 +3,7 @@
 Everything you need to make the itch.io page for MrArrow. Upload it yourself from your own itch.io account.
 
 ## Upload steps
-1. Download `mrarrow-v1.0.0-html5.zip` from the [latest GitHub release](https://github.com/Prarambha369/MrArrow/releases/latest). You can also run `tools/build_web.sh` and use `build/mrarrow-web.zip`.
+1. Download `mrarrow-<version>-html5.zip` (for example `mrarrow-v1.0.0-html5.zip`) from the [latest GitHub release](https://github.com/Prarambha369/MrArrow/releases/latest). You can also run `tools/build_web.sh` and use `build/mrarrow-web.zip`.
 2. On itch.io, choose **Upload new project**.
 3. Set **Kind of project** to **HTML**, upload the zip, and tick **This file will be played in the browser**.
 4. Under **Embed options**, set the viewport to **960 × 540**, and tick **Mobile friendly** (landscape), **Automatically start on page load: off**, and **Fullscreen button**.

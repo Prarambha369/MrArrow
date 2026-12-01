@@ -50,7 +50,7 @@ tools/build_web.sh
 ```
 This writes `build/web/` (the site) and `build/mrarrow-web.zip` (index.html at the zip root, ready for itch.io). To try it, serve the folder with `python -m http.server -d build/web 8000` and open http://127.0.0.1:8000/. Use `127.0.0.1` rather than `localhost`, because pygbag treats `localhost` as its own dev server.
 
-Every push to `main` builds the game and publishes it to GitHub Pages through `.github/workflows/web.yml`. Each pull request also gets a preview at `https://prarambha369.github.io/MrArrow/preview/pr-<number>/`, and tagging a version (`v1.0.0`) attaches the itch.io zip to a GitHub release.
+Every push to `main` builds the game and publishes it to GitHub Pages through `.github/workflows/web.yml`. Each pull request from a branch in this repository also gets a preview at `https://prarambha369.github.io/MrArrow/preview/pr-<number>/`. Pull requests from forks only get the build as a downloadable workflow artifact, and tagging a version (`v1.0.0`) attaches the itch.io zip to a GitHub release.
 
 ## Project layout
 ```

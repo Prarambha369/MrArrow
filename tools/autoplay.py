@@ -115,7 +115,7 @@ def play_run(game, rng, aim_err, power_err, think=3.0, on_frame=None, max_second
 def main():
     pygame.init()
     screen = pygame.display.set_mode((S.WINDOW_W, S.WINDOW_H))
-    G.storage.save_best = lambda score: True  # don't overwrite the player's best score
+    G.storage.save_best = lambda score: score  # don't overwrite the player's best score
     for label, aim, power in (("sharp", 1.0, 1.0), ("good", 2.0, 2.0), ("average", 3.5, 3.0), ("new", 6.0, 5.0)):
         times, scores, hits = [], [], []
         for seed in range(6):

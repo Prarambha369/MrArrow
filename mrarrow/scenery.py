@@ -108,7 +108,7 @@ class Motes:
                       for _ in range(count)]
 
     def update(self, dt, wind):
-        vx = wind * 0.9 + 4
+        vx = wind * 0.9 + (4 if wind >= 0 else -4)  # always drift the way the wind blows
         for m in self.items:
             m[0] += vx * dt
             m[2] += dt * 2

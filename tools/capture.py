@@ -186,7 +186,7 @@ def main():
     pygame.init()
     screen = pygame.display.set_mode((S.WINDOW_W, S.WINDOW_H))
     # never touch the player's saved best score while capturing
-    G.storage.save_best = lambda score: True
+    G.storage.save_best = lambda score: score
     icon()
     screenshots(screen)
     cover(screen)
