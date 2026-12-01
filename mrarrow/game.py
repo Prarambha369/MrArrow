@@ -79,6 +79,7 @@ class Game:
         self.end_delay = None
         self.new_best = False
         self.trigger = None  # which input ("key" or "mouse") is holding the bow drawn
+        self.queued_shot = False  # a tap made while reloading, fired when ready
         self.cfg = S.difficulty(0, self.rng)
         self.target = Target(self.cfg, 0.0)
 
@@ -122,6 +123,7 @@ class Game:
         if self.state == PLAYING:
             self.state = PAUSED
             self.trigger = None
+            self.queued_shot = False
             self.archer.drawing = False
             self.archer.power = 0.0
             self.audio.stop_draw()
@@ -224,6 +226,8 @@ class Game:
         self.trigger = None
         if self.archer.drawing:
             self.fire()
+        elif self.arrows_left > 0:
+            self.queued_shot = True
 
     def start_draw(self):
         a = self.archer
@@ -291,6 +295,12 @@ class Game:
         if turn:
             self.archer.angle = max(S.MIN_ANGLE, min(S.MAX_ANGLE, self.archer.angle + turn * S.AIM_SPEED * dt))
         self.start_draw()  # a press made while reloading starts drawing once ready
+        a = self.archer
+        if self.queued_shot and a.ready() and not a.drawing:
+            self.queued_shot = False
+            if self.arrows_left > 0:
+                a.drawing = True
+                self.fire()
 
     def update_arrows(self, dt):
         wind = self.cfg["wind"]
