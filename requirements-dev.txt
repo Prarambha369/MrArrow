@@ -1,0 +1,2 @@
+# Only needed to build the browser version.
+pygbag==0.9.3

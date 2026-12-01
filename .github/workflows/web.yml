@@ -1,0 +1,148 @@
+# Builds the browser version with pygbag and publishes it to GitHub Pages
+# (the gh-pages branch):
+#   push to main     -> site root            https://<owner>.github.io/MrArrow/
+#   pull request     -> preview/pr-<number>/ (removed when the PR closes)
+#   tag v*           -> itch.io-ready zip attached to the GitHub release
+name: Web build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# One run at a time per target (main, each PR, each tag). A newer push cancels an
+# older run for the same target, so stale builds never publish over newer ones.
+concurrency:
+  group: web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pygbag
+        run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Check the game starts (headless)
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: python tools/smoke_test.py
+      - name: Build with pygbag
+        run: tools/build_web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mrarrow-web
+          path: |
+            build/web
+            build/mrarrow-web.zip
+
+  deploy:
+    needs: build
+    # PRs from forks get a read-only token, so they only get the build artifact
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mrarrow-web
+          path: artifact
+      - name: Publish to the gh-pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # runs for other targets may push at the same time: retry on a fresh clone
+          for attempt in 1 2 3 4 5; do
+            rm -rf site
+            if git ls-remote --exit-code --heads "$url" gh-pages >/dev/null; then
+              git clone --depth 1 --branch gh-pages "$url" site
+            else
+              git init -b gh-pages site && git -C site remote add origin "$url"
+            fi
+            if [ -n "$PR" ]; then
+              dest="site/preview/pr-$PR"
+              rm -rf "$dest" && mkdir -p "$dest"
+            else
+              dest="site"
+              find site -mindepth 1 -maxdepth 1 ! -name .git ! -name preview -exec rm -rf {} +
+            fi
+            cp -r artifact/web/. "$dest/"
+            touch site/.nojekyll
+            git -C site add -A
+            if git -C site diff --cached --quiet; then echo "nothing to deploy"; exit 0; fi
+            git -C site commit -qm "Deploy ${GITHUB_SHA::7}${PR:+ (PR #$PR preview)}"
+            if git -C site push origin gh-pages; then exit 0; fi
+            echo "push rejected, retrying ($attempt)"; sleep $((attempt * 3))
+          done
+          exit 1
+      - name: Comment the preview link
+        if: github.event_name == 'pull_request' && github.event.action == 'opened'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"; repo="${GITHUB_REPOSITORY#*/}"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" \
+            --body "Browser preview: https://${owner,,}.github.io/${repo}/preview/pr-${PR}/ (updates on every push, may take a minute)"
+
+  remove-preview:
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the PR preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3 4 5; do
+            rm -rf site
+            git clone --depth 1 --branch gh-pages "$url" site || exit 0
+            [ -d "site/preview/pr-$PR" ] || exit 0
+            git -C site rm -rq "preview/pr-$PR"
+            git -C site commit -qm "Remove PR #$PR preview"
+            if git -C site push origin gh-pages; then exit 0; fi
+            sleep $((attempt * 3))
+          done
+          exit 1
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mrarrow-web
+          path: artifact
+      - name: Attach the itch.io zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp artifact/mrarrow-web.zip "mrarrow-${GITHUB_REF_NAME}-html5.zip"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "MrArrow $GITHUB_REF_NAME" \
+              --notes "Browser build of MrArrow. Upload mrarrow-${GITHUB_REF_NAME}-html5.zip to itch.io as an HTML5 game (index.html is at the zip root)."
+          gh release upload "$GITHUB_REF_NAME" "mrarrow-${GITHUB_REF_NAME}-html5.zip" --repo "$GITHUB_REPOSITORY" --clobber
